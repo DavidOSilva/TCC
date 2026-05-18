@@ -1,0 +1,4 @@
+Augmentation
+Aumentar número de filtros do decoder
+Congelar camadas iniciais do encoder
+Usar camada de atenção
