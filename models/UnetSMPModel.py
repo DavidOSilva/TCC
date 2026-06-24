@@ -2,12 +2,12 @@ import segmentation_models_pytorch as smp
 
 class UNetSMPModel:
     def __init__(self,
-                    encoder_name='resnet50',
+                    encoder_name='efficientnet-b5', #resnet50
                     encoder_weights='imagenet',
                     in_channels=2,
                     classes=1,
-                    encoder_depth=5,
-                    decoder_channels = (256, 128, 64, 32, 16),
+                    encoder_depth=4,
+                    decoder_channels = (128, 64, 32, 16),
                     decoder_use_batchnorm=True,
                     decoder_attention_type=None, #'scse'
                     aux_params=None,

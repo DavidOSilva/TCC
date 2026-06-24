@@ -1,7 +1,7 @@
 import torch
 
 class BinaryMetrics:
-    def __init__(self, threshold=0.5, applySigmoid=False):
+    def __init__(self, threshold=0.5, applySigmoid=True):
         self.threshold = threshold
         self.applySigmoid = applySigmoid
         self.reset()
@@ -44,6 +44,6 @@ class BinaryMetrics:
 
     def getConfusionMatrix(self):
         return torch.tensor([
-            [self.tn, self.fp],
-            [self.fn, self.tp]
+            [self.tp, self.fn],
+            [self.fp, self.tn]
         ])

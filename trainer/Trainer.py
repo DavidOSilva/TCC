@@ -2,7 +2,6 @@ import time
 from tqdm import tqdm
 from datetime import datetime, timedelta
 from pathlib import Path
-from trainer.BinaryMetrics import BinaryMetrics
 import torch
 import numpy as np
 import copy
@@ -15,14 +14,16 @@ class Trainer:
         valLoader,
         criterion,
         optimizer,
+        Metrics,
         scheduler=None,
         earlyStopping=None,
-        metricsClass=BinaryMetrics,
         device="cuda",
-        logPath=Path("training.txt")
+        logPath=Path("training.txt"),
+        onEpochStart=None
     ):
         self.logPath = Path(logPath)
         self.device = torch.device(device if torch.cuda.is_available() else "cpu")
+        self.onEpochStart = onEpochStart
 
         self.model = model.to(self.device)
         self.trainLoader = trainLoader
@@ -33,7 +34,7 @@ class Trainer:
         self.scheduler = scheduler
         self.earlyStopping = earlyStopping
 
-        self.metrics = metricsClass(applySigmoid=True)
+        self.Metrics = Metrics
         
         self.bestScore = -float("inf")
         self.bestStateDict = None
@@ -90,8 +91,8 @@ class Trainer:
         torch.save(checkpoint, str(path))
         print(f"💾 Checkpoint saved to '{path}'")
 
-    def _run_epoch(self, loader, training=True):
-        self.metrics.reset()
+    def _runEpoch(self, loader, training=True):
+        self.Metrics.reset()
         self.model.train() if training else self.model.eval()
 
         totalLoss = 0
@@ -114,13 +115,13 @@ class Trainer:
                         loss.backward()
                         self.optimizer.step()
                     
-                totalLoss += loss.item()
+                totalLoss += loss.item() * images.size(0)
                 currAvgLoss = totalLoss / (pbar.n + 1)
                 pbar.set_postfix(loss=f"{currAvgLoss:.5f}")
-                self.metrics.update(outputs.detach().cpu(), masks.detach().cpu())
+                self.Metrics.update(outputs.detach().cpu(), masks.detach().cpu())
 
-        avgLoss = totalLoss / len(loader)
-        return avgLoss, self.metrics.compute()
+        avgLoss = totalLoss / len(loader.dataset)
+        return avgLoss, self.Metrics.compute()
 
     def fit(self, epochs):
         self.isTrainingStopped = False
@@ -128,6 +129,8 @@ class Trainer:
         width = 133
 
         for epoch in range(epochs):
+            
+            if self.onEpochStart: self.onEpochStart(epoch, self) # Callback para customizações externas no início de cada época
             
             # Cabeçalho
             esCount = f"{self.earlyStopping.counter}/{self.earlyStopping.patience}" if self.earlyStopping else ""
@@ -145,14 +148,14 @@ class Trainer:
 
             # Treinamento
             startTime = time.time()
-            trainLoss, trainMetrics = self._run_epoch(self.trainLoader, True)
+            trainLoss, trainMetrics = self._runEpoch(self.trainLoader, True)
             line = self._formatMetrics("TRAIN", trainLoss, trainMetrics, time.time() - startTime, datetime.now().strftime("%H:%M"))
             self._appendLog(line)
             print(line)
 
             # Validação
             startTime = time.time()
-            valLoss, valMetrics = self._run_epoch(self.valLoader, False)
+            valLoss, valMetrics = self._runEpoch(self.valLoader, False)
             line = self._formatMetrics("VAL.", valLoss, valMetrics, time.time() - startTime, datetime.now().strftime("%H:%M"))
             self._appendLog(line)
             print(line)
@@ -219,8 +222,8 @@ class Trainer:
         startTime = time.time()
         
         with torch.no_grad():
-            loss, metrics = self._run_epoch(loader, False)
-        cm = self.metrics.getConfusionMatrix()
+            loss, metrics = self._runEpoch(loader, False)
+        cm = self.Metrics.getConfusionMatrix()
         
         header = f" {suffix} METRICS 🔍 ".center(133, "=")
         line = self._formatMetrics(suffix, loss, metrics, time.time() - startTime, datetime.now().strftime("%H:%M"))

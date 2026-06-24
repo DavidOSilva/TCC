@@ -20,7 +20,7 @@ class CrossValidationEvaluator:
         data = {}
         for file in self.foldFiles:
             foldNum = int("".join(filter(str.isdigit, file.name)))
-            checkpoint = torch.load(file, map_location="cpu")
+            checkpoint = torch.load(file, map_location="cpu", weights_only=False)
             if "best" in checkpoint:
                 data[foldNum] = checkpoint
         return data

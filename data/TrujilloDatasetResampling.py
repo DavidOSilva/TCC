@@ -19,6 +19,7 @@ class TrujilloDataset(Dataset):
             rootPath,
             resamplingSize=512,
             preload=True,
+            includeDifferenceChannel=False,
             # mean=[-19.745369, -31.290648, -11.545287], # Média e desvio padrão calculados a partir do dataset (VV, VH, VV-VH)
             # std=[6.230693, 7.9236083, 5.5013924]
             mean=[-19.745369, -31.290648],
@@ -27,6 +28,7 @@ class TrujilloDataset(Dataset):
         self.rootPath = Path(rootPath)
         self.resamplingSize = resamplingSize
         self.preload = preload
+        self.includeDifferenceChannel = includeDifferenceChannel
         self.mean = torch.tensor(mean, dtype=torch.float32).view(-1, 1, 1)
         self.std = torch.tensor(std, dtype=torch.float32).view(-1, 1, 1)
 
@@ -69,7 +71,7 @@ class TrujilloDataset(Dataset):
 
             for i, sample in enumerate(self.samples):
                 self.images[i] = self._loadImage(sample["imgPath"])
-                # self.images[i] = self._addDifferenceChannel(self.images[i])
+                if self.includeDifferenceChannel: self.images[i] = self._addDifferenceChannel(self.images[i])
                 # self.images[i] = self._normalizeImage(self.images[i])
                 self.masks[i] = self._loadMask(sample["maskPath"])
                 self.labels[i] = sample["label"]
@@ -117,7 +119,7 @@ class TrujilloDataset(Dataset):
         else:
             sample = self.samples[idx]
             image = self._loadImage(sample["imgPath"])
-            # image = self._addDifferenceChannel(image)
+            if self.includeDifferenceChannel: image = self._addDifferenceChannel(image)
             # image = self._normalizeImage(image)
             mask = self._loadMask(sample["maskPath"])
             label = sample["label"]

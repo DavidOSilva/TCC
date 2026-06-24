@@ -137,17 +137,17 @@ classMap = {
 
 class TrujilloDataset(Dataset):
     def __init__(self,
-            rootPath,
+            rootPaths,
             patchSize=512,
             resamplingSize=512,
             preload=True,
-            # mean=[-19.745369, -31.290648, -11.545287], # Média e desvio padrão calculados a partir do dataset (VV, VH, VV-VH)
+            # mean=[-19.745369, -31.290648, -11.545287], # Média e desvio padrão calculados a partir do dataset (VH, VV, VV-VH)
             # std=[6.230693, 7.9236083, 5.5013924]
             normalize = False,
             mean=[-19.745369, -31.290648],
             std=[6.230693, 7.9236083]
         ):
-        self.rootPath = Path(rootPath)
+        self.rootPaths = [Path(p) for p in rootPaths] if isinstance(rootPaths, (list, tuple)) else [Path(rootPaths)]
         self.patchSize = patchSize
         self.resamplingSize = resamplingSize
         self.preload = preload
@@ -156,6 +156,7 @@ class TrujilloDataset(Dataset):
         self.std = torch.tensor(std, dtype=torch.float32).view(-1, 1, 1)
 
         self.samples = []
+        self.samplesByLabel = {label: [] for label in classMap.values()}
         self._buildIndex()
         
         self.images = []
@@ -164,41 +165,42 @@ class TrujilloDataset(Dataset):
         if self.preload: self._preloadData()
 
     def _buildIndex(self):
-        imgRoot = self.rootPath / "Images"
-        maskRoot = self.rootPath / "Mask"
+        for rootPath in self.rootPaths:
+            imgRoot = rootPath / "Images"
+            maskRoot = rootPath / "Mask"
 
-        for className, labelIdx in classMap.items():
-            imgDir = imgRoot / className
-            maskDir = maskRoot / className
-            if not imgDir.exists(): continue
+            for className, labelIdx in classMap.items():
+                imgDir = imgRoot / className
+                maskDir = maskRoot / className
+                if not imgDir.exists(): continue
 
-            for imgPath in sorted(imgDir.glob("*.tif")):
-                stem = imgPath.stem
-                try:
-                    maskPath = next(maskDir.glob(f"{stem}*.tif"))
-                    
-                    with rasterio.open(imgPath) as src:
-                        height = src.height
-                        width = src.width
-                    
-                    # Varre a imagem criando janelas sem sobreposição
-                    for y in range(0, height, self.patchSize):
-                        for x in range(0, width, self.patchSize):
+                for imgPath in sorted(imgDir.glob("*.tif")):
+                    stem = imgPath.stem
+                    try:
+                        maskPath = next(maskDir.glob(f"{stem}*.tif"))
+                        
+                        with rasterio.open(imgPath) as src:
+                            height = src.height
+                            width = src.width
+                        
+                        # Varre a imagem criando janelas sem sobreposição
+                        for y in range(0, height, self.patchSize):
+                            for x in range(0, width, self.patchSize):
 
-                            # if y + self.patchSize > height or x + self.patchSize > width: continue # Descarta patches irregulares
-                            
-                            w = min(self.patchSize, width - x)
-                            h = min(self.patchSize, height - y)
+                                # if y + self.patchSize > height or x + self.patchSize > width: continue # Descarta patches irregulares
+                                
+                                w = min(self.patchSize, width - x)
+                                h = min(self.patchSize, height - y)
 
-                            self.samples.append({
-                                "imgPath": imgPath,
-                                "maskPath": maskPath,
-                                "label": labelIdx,
-                                "window": Window(x, y, w, h)
-                            })
-                            
-                except StopIteration:
-                    print(f"⚠️ Máscara não encontrada para {imgPath}")
+                                self.samples.append({
+                                    "imgPath": imgPath,
+                                    "maskPath": maskPath,
+                                    "label": labelIdx,
+                                    "window": Window(x, y, w, h)
+                                })
+                                self.samplesByLabel[labelIdx].append(len(self.samples) - 1)
+                                
+                    except StopIteration: print(f"⚠️ Máscara não encontrada para {imgPath}")
 
     def _preloadData(self):
             pbar = tqdm(total=len(self.samples), desc="🚀 Preloading Dataset", unit="img")
@@ -227,7 +229,7 @@ class TrujilloDataset(Dataset):
 
     def _addDifferenceChannel(self, img2Ch):
         img = img2Ch.to(torch.float32) # Para precisão
-        diff = img[0:1] - img[1:2] # Diferença (VV - VH)
+        diff = img[0:1] - img[1:2] # Diferença (VH - VV)
         img3Ch = torch.cat([img, diff], dim=0)
         return img3Ch.to(torch.float16)
     
