@@ -130,11 +130,11 @@ class UNetVanVugtModel:
         self,
         in_channels=2,
         n_classes=1,
-        depth=7,                
-        wf=4,
+        depth=6,                
+        wf=5,
         padding=True,           
         batch_norm=True,       
-        up_mode='upsample'      
+        up_mode='upconv'      
     ):
 
         self.params = {

@@ -22,6 +22,13 @@ class AugmentedDataset(Dataset):
         return TF.rotate(image, angle), TF.rotate(mask, angle, interpolation=InterpolationMode.NEAREST)
     
     @staticmethod
+    def _randomRotation(image, mask):
+        angle = random.uniform(-180, 180)
+        image = TF.rotate( image, angle, fill=0)
+        mask = TF.rotate(mask, angle, interpolation=InterpolationMode.NEAREST, fill=0)
+        return image, mask
+    
+    @staticmethod
     def _randomCropResized(image, mask):
         origH, origW = image.shape[-2], image.shape[-1] # Shape: (1, C, H, W)
         cropH, cropW = int(image.shape[-2] * 0.75), int(image.shape[-1] * 0.75)
@@ -36,6 +43,23 @@ class AugmentedDataset(Dataset):
         mask = TF.resize(mask, [origH, origW], interpolation=InterpolationMode.NEAREST)
 
         return image, mask
+    
+    @staticmethod
+    def _translate(image, mask, delta=0.25):
+        h, w = image.shape[-2:]
+        maxDeltaX, maxDeltaY = int(delta * w), int(delta * h)
+        dx = random.randint(-maxDeltaX, maxDeltaX)
+        dy = random.randint(-maxDeltaY, maxDeltaY)
+        image = TF.affine(image, angle=0, translate=[dx, dy], scale=1.0, shear=[0.0, 0.0], fill=0)
+        mask = TF.affine(mask, angle=0, translate=[dx, dy], scale=1.0, shear=[0.0, 0.0], interpolation=InterpolationMode.NEAREST, fill=0)
+        return image, mask
+    
+    @staticmethod
+    def _scale(image, mask, delta=0.25):
+        scaleFactor = random.uniform(1 - delta, 1 + delta)
+        image = TF.affine(image, angle=0, translate=[0, 0], scale=scaleFactor, shear=[0.0, 0.0], interpolation=InterpolationMode.NEAREST, fill=0)
+        mask = TF.affine(mask, angle=0, translate=[0, 0], scale=scaleFactor, shear=[0.0, 0.0], interpolation=InterpolationMode.NEAREST, fill=0)
+        return image, mask
 
     def _applyAugmentation(self, image, mask):
         if random.random() > self.proba: return image, mask
@@ -48,21 +72,6 @@ class AugmentedDataset(Dataset):
 
         chosenTransforms = random.choice(self.transforms)
         image, mask = chosenTransforms(image, mask)
-        
-        # # Flip
-        # if random.random() > self.proba:
-        #     if random.random() > 0.5: # Horizontal
-        #         image = TF.hflip(image)
-        #         mask = TF.hflip(mask)
-        #     else: # Vertical
-        #         image = TF.vflip(image)
-        #         mask = TF.vflip(mask)
-
-        # # Rotações (90, 180, 270)
-        # if random.random() > self.proba:
-        #     angle = random.choice([90, 180, 270])
-        #     image = TF.rotate(image, angle)
-        #     mask = TF.rotate(mask, angle)
         
         # Força para 3 dimensões (C, H, W)
         image = image.squeeze(0)

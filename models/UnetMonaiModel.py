@@ -5,14 +5,14 @@ class UNetMonaiModel:
                  spatial_dims=2,
                  in_channels=2,
                  out_channels=1,
-                 channels=(16, 32, 64, 128, 256, 512, 1024),
-                 strides=(2, 2, 2, 2, 2, 2),
+                 channels=(32, 64, 128, 256, 512),
+                 strides=(2, 2, 2, 2),
                  kernel_size=3,
                  up_kernel_size=3,
-                 num_res_units=0,
+                 num_res_units=2,
                  act='RELU',
                  norm='INSTANCE',
-                 dropout=0.0,
+                 dropout=0.2,
                  bias=True):
         
         self.params = {

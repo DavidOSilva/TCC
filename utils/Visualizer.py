@@ -6,11 +6,64 @@ import torch
 from datetime import datetime
 
 class Visualizer:
+    _DEFAULT_MODEL_ORDER = [
+        "unet-resnet50",
+        "unet-resnet101",
+        "unet-resnet101-np",
+        "unet-resnet152",
+        "segformer-b0",
+        "segformer-b1",
+        "segformer-b1-np",
+        "segformer-b2",
+        "segformer-mitb0",
+        "segformer-mitb1",
+        "segformer-mitb1-np",
+        "segformer-mitb2",
+    ]
+
     def __init__(self, checkpointPath, style="ggplot"):
         plt.style.use(style)
         self.checkpointPath = Path(checkpointPath)
         self.outputPath = self.checkpointPath / "plots"
         self.outputPath.mkdir(parents=True, exist_ok=True)
+
+    
+    @staticmethod
+    def _computePerSampleRecallIoU(targets, preparedOutputs, threshold=0.5):
+        """Compute Recall and IoU (%) per sample for each model output."""
+        metricsByModel = {}
+        targetsBin = (targets > 0.5).astype(np.uint8)
+
+        for modelName, output in preparedOutputs:
+            outputBin = (output > threshold).astype(np.uint8)
+            modelMetrics = []
+
+            for idx in range(targetsBin.shape[0]):
+                target = targetsBin[idx]
+                pred = outputBin[idx]
+
+                tp = np.logical_and(pred == 1, target == 1).sum()
+                fn = np.logical_and(pred == 0, target == 1).sum()
+                fp = np.logical_and(pred == 1, target == 0).sum()
+
+                # No positive pixels in Ground Truth: Recall is undefined.
+                if tp + fn == 0:
+                    recall = np.nan
+                else:
+                    recall = (tp / (tp + fn)) * 100.0
+
+                # Empty union: IoU is undefined.
+                if tp + fp + fn == 0:
+                    iou = np.nan
+                else:
+                    iou = (tp / (tp + fp + fn)) * 100.0
+
+                modelMetrics.append((recall, iou))
+
+            metricsByModel[modelName] = modelMetrics
+
+        return metricsByModel
+
 
     def _getHistory(self, foldPath):
         checkpoint = torch.load(foldPath, map_location="cpu", weights_only=False)
@@ -161,6 +214,167 @@ class Visualizer:
             print(f"📊 Test predictions plot saved to {self.outputPath / fileName}")
         plt.show()
 
+    @staticmethod
+    def plotModelComparison(
+        images,
+        targets,
+        modelOutputs,
+        rowLabels=None,
+        columnLabels=["VH", "VV", "GROUND TRUTH"],
+        modelOrder=None,
+        perSampleMetrics=None,
+        threshold=0.5,
+        savePlot=True,
+        fileName=None,
+        sarRange=(-40, 5),
+        outputPath=Path("./")
+    ):
+        """
+        Plota M amostras em linhas e compara VV, VH, Ground Truth e N saidas binarizadas.
+
+        modelOutputs pode ser:
+            - dict: {"Modelo A": outputsA, "Modelo B": outputsB}
+            - lista de tuplas: [("Modelo A", outputsA), ("Modelo B", outputsB)]
+            - tensor/array unico: outputs de um modelo
+
+        modelOrder (opcional): lista com a ordem desejada dos nomes dos modelos.
+        Os nomes presentes em modelOutputs e ausentes em modelOrder sao incluidos ao final.
+
+        perSampleMetrics (opcional): dict no formato
+        {
+            "nome_modelo": [(recall_pct, iou_pct), ...],
+            ...
+        }
+        Se nao for fornecido, Recall/IoU sao calculados automaticamente com base em
+        targets e modelOutputs.
+
+        Os outputs devem estar como probabilidades. Caso estejam como logits, aplique
+        torch.sigmoid antes de chamar esta funcao.
+        """
+        if isinstance(images, torch.Tensor): images = images.detach().cpu().numpy()
+        if isinstance(targets, torch.Tensor): targets = targets.detach().cpu().numpy()
+
+        images = np.asarray(images)
+        targets = np.asarray(targets)
+
+        if targets.ndim == 4 and targets.shape[1] == 1:
+            targets = targets[:, 0]
+        elif targets.ndim == 4 and targets.shape[-1] == 1:
+            targets = targets[..., 0]
+
+        if isinstance(modelOutputs, dict):
+            outputItems = list(modelOutputs.items())
+
+            defaultOrder = Visualizer._DEFAULT_MODEL_ORDER
+            order = defaultOrder if modelOrder is None else list(modelOrder)
+
+            # Ordena primeiro pelos nomes conhecidos e mantem os demais ao final.
+            orderIndex = {name: idx for idx, name in enumerate(order)}
+            outputItems.sort(key=lambda item: (orderIndex.get(item[0], len(orderIndex)), item[0]))
+        elif isinstance(modelOutputs, (list, tuple)):
+            if len(modelOutputs) == 0:
+                raise ValueError("modelOutputs must contain at least one model output.")
+            firstItem = modelOutputs[0]
+            if isinstance(firstItem, (list, tuple)) and len(firstItem) == 2:
+                outputItems = list(modelOutputs)
+            else:
+                outputItems = [(f"Model {i + 1}", output) for i, output in enumerate(modelOutputs)]
+        else:
+            outputItems = [("Output", modelOutputs)]
+
+        preparedOutputs = []
+        for modelName, output in outputItems:
+            if isinstance(output, torch.Tensor):
+                output = output.detach().cpu().numpy()
+            output = np.asarray(output)
+            if output.ndim == 4 and output.shape[1] == 1:
+                output = output[:, 0]
+            elif output.ndim == 4 and output.shape[-1] == 1:
+                output = output[..., 0]
+            preparedOutputs.append((modelName, output))
+
+        if perSampleMetrics is None:
+            perSampleMetrics = Visualizer._computePerSampleRecallIoU(
+                targets=targets,
+                preparedOutputs=preparedOutputs,
+                threshold=threshold,
+            )
+
+        numRows = images.shape[0]
+        numModels = len(preparedOutputs)
+        numCols = 3 + numModels
+
+        if images.ndim != 4 or images.shape[1] < 2:
+            raise ValueError("images must have shape [M, C, H, W] with at least 2 SAR channels.")
+        if targets.shape[0] != numRows:
+            raise ValueError("targets must have the same number of samples as images.")
+        for modelName, output in preparedOutputs:
+            if output.shape[0] != numRows:
+                raise ValueError(f"Output '{modelName}' must have the same number of samples as images.")
+
+        figWidth = max(12, numCols * 3.2)
+        figHeight = max(3.2, numRows * 3.0)
+        fig, axes = plt.subplots(numRows, numCols, figsize=(figWidth, figHeight), squeeze=False)
+
+        colTitles = [columnLabels[0], columnLabels[1], columnLabels[2]] + [
+            f"{modelName.upper()}" for modelName, _ in preparedOutputs
+        ]
+
+        sarMin, sarMax = sarRange
+        imSar = None
+
+        for row in range(numRows):
+            rowData = [images[row, 0], images[row, 1], targets[row]]
+            rowData.extend([(output[row] > threshold).astype(np.float32) for _, output in preparedOutputs])
+
+            for col in range(numCols):
+                ax = axes[row, col]
+
+                if col < 2:
+                    im = ax.imshow(rowData[col], cmap="gray", vmin=sarMin, vmax=sarMax)
+                    if imSar is None: imSar = im
+                else:
+                    ax.imshow(rowData[col], cmap="gray", vmin=0, vmax=1)
+
+                    if col >= 3:
+                        modelName = preparedOutputs[col - 3][0]
+                        modelMetrics = perSampleMetrics.get(modelName, [])
+
+                        if row < len(modelMetrics):
+                            recall, iou = modelMetrics[row]
+
+                            recallText = "N/A" if np.isnan(recall) else f"{recall:.1f}%"
+                            iouText = "N/A" if np.isnan(iou) else f"{iou:.1f}%"
+
+                            ax.set_xlabel(
+                                f"Recall: {recallText}\nIoU: {iouText}", fontsize=14, labelpad=7, fontweight="bold"
+                            )
+
+                ax.set_xticks([])
+                ax.set_yticks([])
+                if row == 0:
+                    ax.set_title(colTitles[col], fontweight="bold", fontsize=14, pad=10)
+                if col == 0 and rowLabels is not None:
+                    ax.set_ylabel(str(rowLabels[row]), fontweight="bold", fontsize=10, rotation=0, labelpad=36, va="center")
+
+        fig.subplots_adjust(hspace=0.3, wspace=0.08, bottom=0.08)
+
+        # if imSar is not None:
+        #     cbarAx = fig.add_axes([0.25, 0.025, 0.5, 0.015])
+        #     cbar = fig.colorbar(imSar, cax=cbarAx, orientation="horizontal")
+        #     cbar.set_label("SAR Data Intensity (dB)", fontweight="bold", fontsize=10, labelpad=2)
+
+        if savePlot:
+            outputPath.mkdir(exist_ok=True)
+            timestamp = datetime.now().strftime("%Y-%m-%d-%H-%M")
+            if fileName is None:
+                fileName = f"modelComparison-{timestamp}.png"
+            plt.savefig(outputPath / fileName, dpi=300, bbox_inches="tight")
+            print(f"📊 Model comparison plot saved to {outputPath / fileName}")
+
+        plt.show()
+        return fig, axes
+
     def plotContextualConfusionMatrices(self, matrices_dict, savePlot=True):
         """
         Plota as três matrizes de confusão convencionais 2x2 lado a lado.
@@ -237,4 +451,3 @@ class Visualizer:
             plt.savefig(self.outputPath / fileName, dpi=300, bbox_inches='tight')
             print(f"📊 Painel de matrizes salvo com sucesso em: {self.outputPath / fileName}")
         plt.show()
-
